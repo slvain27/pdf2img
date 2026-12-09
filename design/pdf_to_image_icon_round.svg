@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect x="0" y="0" width="512" height="512" rx="112" ry="112" fill="#2F6DF6"/>
+  <rect x="42" y="101" width="140" height="310" rx="34" ry="34" fill="#FFFFFF"/>
+  <polygon points="136,101 148,101 153.90,101.52 159.63,103.05 165,105.56 169.86,108.95 174.04,113.14 177.44,118 179.95,123.37 181.48,129.09 182,135" fill="#BFD8FF"/>
+  <rect x="66" y="190" width="92" height="15" rx="7.5" ry="7.5" fill="#BFD8FF"/>
+  <rect x="66" y="226" width="92" height="15" rx="7.5" ry="7.5" fill="#BFD8FF"/>
+  <rect x="66" y="262" width="74" height="15" rx="7.5" ry="7.5" fill="#BFD8FF"/>
+  <rect x="66" y="298" width="48" height="15" rx="7.5" ry="7.5" fill="#BFD8FF"/>
+  <line x1="190" y1="256" x2="240" y2="256" stroke="#FFD24A" stroke-width="24" stroke-linecap="round"/>
+  <polygon points="234,216 278,256 234,296" fill="#FFD24A" data-r="15"/>
+  <rect x="286" y="101" width="140" height="310" rx="34" ry="34" fill="#FFFFFF"/>
+  <circle cx="326" cy="166" r="17" fill="#FFD24A"/>
+  <polygon points="302,384 342,272 374,322 398,286 410,384" fill="#2F6DF6" data-r="10"/>
+</svg>

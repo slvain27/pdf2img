@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PDF转图片</string>
+    <string name="title">PDF 转图片</string>
+    <string name="subtitle">逐页导出，存进你指定的文件夹</string>
+
+    <string name="step1">选择 PDF</string>
+    <string name="step2">输出设置</string>
+    <string name="step3">保存位置</string>
+
+    <string name="pick_files">+ 添加</string>
+    <string name="clear">清空</string>
+    <string name="change">更改</string>
+    <string name="no_files">还没有选择文件</string>
+    <string name="no_dir">还没有选择保存位置</string>
+    <string name="dir_hint">安卓 11 起系统不允许直接授权 Download 根目录，请进到里层新建一个文件夹再选</string>
+    <string name="dpi_label">清晰度（DPI）</string>
+    <string name="format_label">格式</string>
+    <string name="start">开始转换</string>
+    <string name="cancel">取消</string>
+    <string name="estimate">预计导出 %1$d 张图片</string>
+    <string name="estimate_unknown">部分文件无法读取，请检查</string>
+
+    <string name="need_files">先选择 PDF 文件</string>
+    <string name="need_dir">先选择保存位置</string>
+    <string name="preparing">准备导出…</string>
+    <string name="dir_not_saved">无法记住该目录的授权，本次仍可使用</string>
+</resources>

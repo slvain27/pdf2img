@@ -1,0 +1,19 @@
+# 构建产物
+.gradle/
+build/
+app/build/
+captures/
+*.iml
+.idea/
+
+# 本机环境（含绝对路径，不进仓库）
+local.properties
+
+# 签名与密钥
+keystore/
+*.jks
+*.keystore
+
+# 系统杂项
+.DS_Store
+Thumbs.db

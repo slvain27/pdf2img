@@ -1,0 +1,73 @@
+# PDF 转图片（Android）
+
+把 PDF 逐页渲染成图片，存到你指定的文件夹。单页、多页、批量都支持。
+
+一个功能、一屏界面的小工具，无第三方渲染库，装完包体约 4.3 MB。
+
+## 功能
+
+- 选 PDF，支持一次多选批量处理
+- 每个 PDF 逐页导出，文件名形如 `原文件名-01.jpg`
+- 保存目录通过系统存储访问框架授权一次，之后持久记住
+- 清晰度 150 / 200 / 300 DPI（默认 200）
+- 格式 JPG / PNG（默认 JPG）
+- 进度条 + 当前文件提示，可中途取消
+- 转换期间保持屏幕常亮
+
+## 技术要点
+
+| 项 | 做法 |
+|---|---|
+| 渲染 | 系统自带 `android.graphics.pdf.PdfRenderer`，零第三方依赖 |
+| 写盘 | SAF（`ACTION_OPEN_DOCUMENT_TREE`）+ `takePersistableUriPermission` 持久化授权 |
+| 架构 | 单 Activity + 后台线程导出，不引入 MVVM |
+| 兼容 | minSdk 26 / targetSdk 34，Java 17 |
+| 依赖 | 仅 appcompat + material |
+
+工程只有两个 Java 类：
+
+- `MainActivity.java` — 界面、选文件、选目录、进度与取消
+- `PdfExporter.java` — 逐页渲染与写盘，含大页面尺寸上限保护
+
+## 构建
+
+需要 JDK 17、Android SDK Platform 34、Build-Tools 34.0.0、Gradle 8.7。
+
+```bash
+# local.properties 里写本机 SDK 路径
+echo 'sdk.dir=/path/to/Android/Sdk' > local.properties
+
+./gradlew assembleRelease
+```
+
+产物：`app/build/outputs/apk/release/app-release.apk`
+
+### 签名
+
+签名信息不写进仓库。release 构建会依次从以下位置读取，**都拿不到时输出未签名 APK**（仍可编译）：
+
+1. `local.properties` 里的 `keystore.file` / `keystore.storePassword` / `keystore.keyAlias` / `keystore.keyPassword`
+2. 环境变量 `KEYSTORE_FILE` / `KEYSTORE_STORE_PASSWORD` / `KEYSTORE_KEY_PASSWORD`
+
+```properties
+# local.properties（已在 .gitignore 中）
+keystore.file=keystore/pdf2img.jks
+keystore.storePassword=******
+keystore.keyAlias=pdf2img
+keystore.keyPassword=******
+```
+
+## 已知限制
+
+- **Android 11 起系统不允许直接授权 `Download` 根目录**，选择时会提示“无法使用此文件夹”。进到里层新建一个文件夹再选即可，应用内也给了这行提示。
+- 转换在前台进行，切到后台会暂停；自用场景没有为此引入前台服务。
+- 大页面按 6000px 上限兜底，避免 300 DPI 的 A4 撑爆内存。
+
+## 图标
+
+`design/` 下是图标的矢量源文件，`ic_launcher_foreground.xml` 由它生成：
+
+- `pdf_to_image_icon.svg` — 原始构图（文档 → 箭头 → 图片）
+- `pdf_to_image_icon_round.svg` — 圆润版，实际使用
+
+自适应图标画布 108dp，桌面只显示中间 72dp，内容宽度定在 64dp（占可见区 89%）。

@@ -1,0 +1,63 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 签名信息优先从 local.properties 读取（该文件不入库），其次读环境变量，
+// 避免密码进入版本库。
+def localProps = new Properties()
+def lpFile = rootProject.file('local.properties')
+if (lpFile.exists()) {
+    lpFile.withInputStream { localProps.load(it) }
+}
+def ksStorePass = localProps.getProperty('keystore.storePassword', System.getenv('KEYSTORE_STORE_PASSWORD') ?: '')
+def ksKeyPass = localProps.getProperty('keystore.keyPassword', System.getenv('KEYSTORE_KEY_PASSWORD') ?: '')
+def ksFile = localProps.getProperty('keystore.file', System.getenv('KEYSTORE_FILE') ?: 'keystore/pdf2img.jks')
+
+android {
+    namespace 'com.slvai.pdf2img'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.slvai.pdf2img"
+        minSdk 26
+        targetSdk 34
+        versionCode 4
+        versionName '1.3'
+    }
+
+    signingConfigs {
+        if (ksStorePass) {
+            release {
+                storeFile rootProject.file(ksFile)
+                storePassword ksStorePass
+                keyAlias localProps.getProperty('keystore.keyAlias', 'pdf2img')
+                keyPassword ksKeyPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (ksStorePass) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'com.google.android.material:material:1.11.0'
+}
