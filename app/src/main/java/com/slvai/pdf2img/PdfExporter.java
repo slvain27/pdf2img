@@ -1,17 +1,27 @@
 package com.slvai.pdf2img;
 
 import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.pdf.PdfRenderer;
+import android.media.MediaScannerConnection;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.util.Log;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -19,8 +29,11 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 把 PDF 逐页渲染成图片，写入用户授权过的目录。
- * 渲染用系统自带的 PdfRenderer，写盘走 SAF，不需要任何第三方库和存储权限。
+ * 把 PDF 逐页渲染成图片并写盘。
+ * 两种写入目标：
+ *  1) 下载文件夹：Download/PDFImages —— Android 10+ 走 MediaStore，免权限；9 及以下走文件 API。
+ *  2) 自选文件夹：SAF 目录授权（DocumentsContract）。
+ * 渲染用系统自带的 PdfRenderer，不需要第三方库。
  */
 public class PdfExporter {
 
@@ -36,9 +49,12 @@ public class PdfExporter {
     private static final int MAX_DIMENSION = 6000;
     private static final int JPEG_QUALITY = 92;
     private static final long PROGRESS_INTERVAL_MS = 60L;
+    private static final String DOWNLOAD_FOLDER = "PDFImages";
 
     private final ContentResolver resolver;
+    private final Context appContext;
     private final Uri treeUri;
+    private final boolean toDownload;
     private final int dpi;
     private final boolean png;
     private final Callback callback;
@@ -47,9 +63,12 @@ public class PdfExporter {
     private volatile boolean cancelled;
     private long lastProgressAt;
 
-    public PdfExporter(ContentResolver resolver, Uri treeUri, int dpi, boolean png, Callback callback) {
-        this.resolver = resolver;
+    public PdfExporter(Context context, Uri treeUri, boolean toDownload,
+                       int dpi, boolean png, Callback callback) {
+        this.appContext = context.getApplicationContext();
+        this.resolver = appContext.getContentResolver();
         this.treeUri = treeUri;
+        this.toDownload = toDownload;
         this.dpi = dpi;
         this.png = png;
         this.callback = callback;
@@ -97,8 +116,7 @@ public class PdfExporter {
             ParcelFileDescriptor pfd = null;
             PdfRenderer renderer = null;
             try {
-                pfd = resolver.openFileDescriptor(uri, "r");
-                if (pfd == null) throw new IOException("系统拒绝访问该文件");
+                pfd = openPdf(uri);
                 renderer = new PdfRenderer(pfd);
 
                 for (int p = 0; p < pages; p++) {
@@ -142,6 +160,18 @@ public class PdfExporter {
         main.post(() -> callback.onFinished(finalExported, finalFailed, wasCancelled));
     }
 
+    /** 兼容 file:// 来源（老文件管理器通过「打开方式」传进来的路径） */
+    private ParcelFileDescriptor openPdf(Uri uri) throws IOException {
+        if ("file".equals(uri.getScheme())) {
+            File f = new File(uri.getPath() == null ? "" : uri.getPath());
+            if (!f.exists()) throw new IOException("文件不存在或已被移动");
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        }
+        ParcelFileDescriptor pfd = resolver.openFileDescriptor(uri, "r");
+        if (pfd == null) throw new IOException("系统拒绝访问该文件");
+        return pfd;
+    }
+
     private Bitmap renderPage(PdfRenderer renderer, int index) {
         PdfRenderer.Page page = renderer.openPage(index);
         try {
@@ -171,8 +201,108 @@ public class PdfExporter {
         }
     }
 
+    // ---------------- 写盘 ----------------
+
     private void writeBitmap(Bitmap bitmap, String fileName) throws IOException {
         String mime = png ? "image/png" : "image/jpeg";
+        if (toDownload) {
+            writeToDownload(bitmap, fileName, mime);
+        } else {
+            writeToTree(bitmap, fileName, mime);
+        }
+    }
+
+    /** 写入 Download/PDFImages：Android 10+ 走 MediaStore（无需权限），更早版本走文件 API */
+    private void writeToDownload(Bitmap bitmap, String fileName, String mime) throws IOException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            writeViaMediaStore(bitmap, fileName, mime);
+        } else {
+            writeViaLegacyFile(bitmap, fileName, mime);
+        }
+    }
+
+    private void writeViaMediaStore(Bitmap bitmap, String fileName, String mime) throws IOException {
+        Uri collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+        String relPath = Environment.DIRECTORY_DOWNLOADS + "/" + DOWNLOAD_FOLDER;
+
+        // 同名文件先删掉，保证重复转换时文件名稳定为 xxx-01.jpg
+        deleteExistingDownload(collection, fileName, relPath);
+
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relPath);
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+        Uri item;
+        try {
+            item = resolver.insert(collection, values);
+        } catch (Exception e) {
+            throw new IOException("无法在 Download/" + DOWNLOAD_FOLDER + " 创建 " + fileName);
+        }
+        if (item == null) {
+            throw new IOException("无法在 Download/" + DOWNLOAD_FOLDER + " 创建 " + fileName);
+        }
+
+        try {
+            try (OutputStream out = resolver.openOutputStream(item, "w")) {
+                if (out == null) throw new IOException("无法写入 " + fileName);
+                compress(bitmap, out, fileName);
+            }
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            resolver.update(item, done, null, null);
+        } catch (IOException e) {
+            try {
+                resolver.delete(item, null, null);
+            } catch (Exception ignored) {
+            }
+            throw e;
+        }
+    }
+
+    private void deleteExistingDownload(Uri collection, String fileName, String relPath) {
+        try (Cursor c = resolver.query(collection, new String[]{MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.DISPLAY_NAME + "=? AND ("
+                        + MediaStore.MediaColumns.RELATIVE_PATH + "=? OR "
+                        + MediaStore.MediaColumns.RELATIVE_PATH + "=?)",
+                new String[]{fileName, relPath, relPath + "/"}, null)) {
+            if (c == null) {
+                Log.d(TAG, "deleteExisting: cursor null for " + fileName);
+                return;
+            }
+            Log.d(TAG, "deleteExisting: " + c.getCount() + " rows for " + fileName);
+            while (c.moveToNext()) {
+                long id = c.getLong(0);
+                try {
+                    int deleted = resolver.delete(
+                            ContentUris.withAppendedId(collection, id), null, null);
+                    Log.d(TAG, "deleteExisting: row " + id + " deleted=" + deleted);
+                } catch (Exception e) {
+                    Log.w(TAG, "deleteExisting: delete row " + id + " failed", e);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "deleteExisting: query failed for " + fileName, e);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void writeViaLegacyFile(Bitmap bitmap, String fileName, String mime) throws IOException {
+        File dir = new File(Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS), DOWNLOAD_FOLDER);
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new IOException("无法创建文件夹 Download/" + DOWNLOAD_FOLDER);
+        }
+        File file = new File(dir, fileName);
+        try (OutputStream out = new FileOutputStream(file)) {
+            compress(bitmap, out, fileName);
+        }
+        MediaScannerConnection.scanFile(appContext,
+                new String[]{file.getAbsolutePath()}, new String[]{mime}, null);
+    }
+
+    private void writeToTree(Bitmap bitmap, String fileName, String mime) throws IOException {
         Uri document;
         try {
             Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri,
@@ -187,23 +317,28 @@ public class PdfExporter {
 
         try (OutputStream out = resolver.openOutputStream(document)) {
             if (out == null) throw new IOException("无法写入 " + fileName);
-            Bitmap.CompressFormat format = png
-                    ? Bitmap.CompressFormat.PNG
-                    : Bitmap.CompressFormat.JPEG;
-            int quality = png ? 100 : JPEG_QUALITY;
-            if (!bitmap.compress(format, quality, out)) {
-                throw new IOException("图片编码失败 " + fileName);
-            }
-            out.flush();
+            compress(bitmap, out, fileName);
         }
     }
+
+    private void compress(Bitmap bitmap, OutputStream out, String fileName) throws IOException {
+        Bitmap.CompressFormat format = png
+                ? Bitmap.CompressFormat.PNG
+                : Bitmap.CompressFormat.JPEG;
+        int quality = png ? 100 : JPEG_QUALITY;
+        if (!bitmap.compress(format, quality, out)) {
+            throw new IOException("图片编码失败 " + fileName);
+        }
+        out.flush();
+    }
+
+    // ---------------- 辅助 ----------------
 
     private int pageCount(Uri uri) {
         ParcelFileDescriptor pfd = null;
         PdfRenderer renderer = null;
         try {
-            pfd = resolver.openFileDescriptor(uri, "r");
-            if (pfd == null) return 0;
+            pfd = openPdf(uri);
             renderer = new PdfRenderer(pfd);
             return renderer.getPageCount();
         } catch (Exception e) {
